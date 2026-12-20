@@ -9,6 +9,8 @@
 #       bash revisar-mac-usada.sh --sin-sudo     (se salta las revisiones que piden contraseña)
 #       bash revisar-mac-usada.sh --pruebas      (corre las pruebas de CPU y disco sin preguntar)
 #       bash revisar-mac-usada.sh --sin-pruebas  (no las corre ni pregunta)
+#       bash revisar-mac-usada.sh --guiada       (hace la revisión guiada de carga, pantalla y bocinas sin preguntar)
+#       bash revisar-mac-usada.sh --sin-guiada   (no la hace ni pregunta)
 #
 # Córrelo dos veces:
 #   1. ANTES de que la borren: fallas (kernel panics) y software de empresa solo se ven en ese momento.
@@ -20,12 +22,14 @@
 # así también funciona con «curl … | bash» sin que ningún comando se coma el resto del script.
 main() {
 
-SIN_SUDO=0; PRUEBAS=""
+SIN_SUDO=0; PRUEBAS=""; GUIADA=""
 for arg in "$@"; do
   case "$arg" in
     --sin-sudo)    SIN_SUDO=1 ;;
     --pruebas)     PRUEBAS=1 ;;
     --sin-pruebas) PRUEBAS=0 ;;
+    --guiada)      GUIADA=1 ;;
+    --sin-guiada)  GUIADA=0 ;;
   esac
 done
 
@@ -45,6 +49,10 @@ warn()   { echo "  ⚠️  $1"; AMARILLOS+=("$1"); }
 mal()    { echo "  ❌ $1"; ROJOS+=("$1"); }
 info()   { echo "     $1"; }
 titulo() { echo; echo "== $1 =="; }
+# Las preguntas y las indicaciones van directo a la Terminal y no al reporte, que solo guarda resultados.
+# La pausa deja que tee termine de escribir lo anterior, para que no salgan en desorden.
+avisar()    { sleep 0.2; echo "$1" >/dev/tty; }
+preguntar() { sleep 0.2; printf "%s " "$1" >/dev/tty; read -r RESP </dev/tty; }
 # Se usan las salidas en JSON/plist porque no cambian con el idioma de la Mac.
 campo()  { plutil -extract "$2" raw -o - - 2>/dev/null <<<"$1"; }
 jcampo() { awk -F'"' -v k="$1" '$2==k {print $4; exit}'; }
@@ -59,9 +67,15 @@ fi
 if [ -z "$PRUEBAS" ]; then
   PRUEBAS=0
   if [ $TTY_OK -eq 1 ]; then
-    printf "¿Correr también las pruebas de CPU y disco? Tardan unos 4 minutos y ponen la CPU al 100 %%. (s/n) "
-    read -r RESP </dev/tty
+    preguntar "¿Correr también las pruebas de CPU y disco? Tardan unos 4 minutos y ponen la CPU al 100 %. (s/n)"
     case "$RESP" in s|S|si|Si|SI|sí|Sí|SÍ) PRUEBAS=1 ;; esac
+  fi
+fi
+if [ -z "$GUIADA" ]; then
+  GUIADA=0
+  if [ $TTY_OK -eq 1 ]; then
+    preguntar "¿Hacer al final la revisión guiada de carga por cada puerto, pantalla y bocinas? Tienes que estar frente a la Mac, unos 3 minutos. (s/n)"
+    case "$RESP" in s|S|si|Si|SI|sí|Sí|SÍ) GUIADA=1 ;; esac
   fi
 fi
 
@@ -104,6 +118,27 @@ esac
 titulo "Batería"
 BAT=$(ioreg -r -c AppleSmartBattery)
 leer() { echo "$BAT" | awk -v k="\"$1\"" '$1==k && $2=="=" {print $3; exit}'; }
+# Cargador conectado, leído en el momento: CAR_CONECTADO (Yes/No), CAR_W, CAR_NOMBRE y CAR_FAB.
+leer_cargador() {
+  local b ad
+  b=$(ioreg -r -c AppleSmartBattery 2>/dev/null)
+  CAR_CONECTADO=$(echo "$b" | awk '$1=="\"ExternalConnected\"" {print $3; exit}')
+  ad=$(echo "$b" | grep -m1 '"AdapterDetails" =')
+  CAR_W=$(echo "$ad" | sed -nE 's/.*"Watts"=([0-9]+).*/\1/p')
+  CAR_NOMBRE=$(echo "$ad" | sed -nE 's/.*"Name"="([^"]*)".*/\1/p')
+  CAR_FAB=$(echo "$ad" | sed -nE 's/.*"Manufacturer"="([^"]*)".*/\1/p')
+}
+CARGADOR_CALIFICADO=0
+calificar_cargador() {
+  local desc="${CAR_NOMBRE:-sin nombre}${CAR_W:+, $CAR_W W}"
+  case "$CAR_FAB" in
+    Apple*) ok "Cargador de Apple: $desc" ;;
+    "")     info "Cargador: $desc. No reporta fabricante; el de Apple dice «Designed by Apple» en la etiqueta." ;;
+    *)      warn "El cargador no es de Apple ($desc, fabricante: $CAR_FAB). Si es el que viene con la Mac, falta el original." ;;
+  esac
+  info "Apple incluye 140 W con la MacBook Pro de 16″, de 67 a 96 W con la de 14″ y de 30 a 70 W con las Air."
+  CARGADOR_CALIFICADO=1
+}
 DISENO=$(leer DesignCapacity)
 ES_LAPTOP=0
 if [ -z "$DISENO" ] || [ "$DISENO" = "0" ]; then
@@ -132,6 +167,9 @@ else
     *)           mal "Condición: $COND" ;;
   esac
   info "Apple calcula las baterías de las MacBook recientes para 1,000 ciclos."
+  leer_cargador
+  if [ "$CAR_CONECTADO" = "Yes" ]; then calificar_cargador
+  else info "Cargador: no hay uno conectado. Conéctalo si quieres que lo revise."; fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -358,6 +396,155 @@ if [ "$PRUEBAS" = "1" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Revisión guiada: necesita a alguien frente a la Mac que conteste.
+if [ "$GUIADA" = "1" ] && [ $TTY_OK -eq 0 ]; then
+  titulo "Revisión guiada"
+  info "Se saltó: no hay una Terminal donde contestar."
+  GUIADA=0
+fi
+if [ "$GUIADA" = "1" ]; then
+  [ -z "$TMPD" ] && TMPD=$(mktemp -d /private/tmp/revisar-mac.XXXXXX)
+  si() { case "$1" in s|S|si|Si|SI|sí|Sí|SÍ) return 0 ;; *) return 1 ;; esac; }
+
+  if [ $ES_LAPTOP -eq 1 ]; then
+    titulo "Carga por cada puerto"
+    # Espera a que el cargador quede conectado ($1 = Yes) o desconectado ($1 = No).
+    # Devuelve 0 si pasó, 1 si se acabaron los $2 segundos y 2 si presionaron Enter para saltar.
+    esperar_cargador() {
+      local i=0
+      while [ $i -lt "$2" ]; do
+        leer_cargador
+        [ "$CAR_CONECTADO" = "$1" ] && return 0
+        read -r -t 1 RESP </dev/tty && return 2
+        i=$((i + 1))
+      done
+      return 1
+    }
+    info "Necesitas el cable USB-C a USB-C del cargador y, si la Mac tiene MagSafe, el cable a MagSafe."
+    SEGUIR=1
+    leer_cargador
+    if [ "$CAR_CONECTADO" = "Yes" ]; then
+      avisar "  Desconecta el cargador (Enter para saltarte esta prueba)…"
+      esperar_cargador No 60 || SEGUIR=0
+    fi
+    if [ $SEGUIR -eq 0 ]; then
+      info "Se saltó la prueba de carga por puerto."
+    else
+      PS=("MagSafe"); i=1
+      while [ $i -le "${PUERTOS:-0}" ]; do PS+=("USB-C $i de $PUERTOS"); i=$((i + 1)); done
+      for P in "${PS[@]}"; do
+        if [ "$P" = "MagSafe" ]; then
+          avisar "  Conecta el cargador por MagSafe (si no tiene MagSafe o no tienes el cable, presiona Enter)…"
+        else
+          avisar "  Conecta el cargador en el puerto $P, uno que no hayas probado (Enter para saltarlo)…"
+        fi
+        esperar_cargador Yes 90; R=$?
+        case $R in
+          0) sleep 2; leer_cargador
+             ok "$P: carga${CAR_W:+ con $CAR_W W}"
+             [ $CARGADOR_CALIFICADO -eq 0 ] && calificar_cargador
+             avisar "  Desconéctalo…"
+             if ! esperar_cargador No 60; then info "Ya no se probaron los demás puertos."; break; fi ;;
+          2) info "$P: no se probó" ;;
+          *) mal "$P: no detectó el cargador en 90 segundos (revisa el puerto y el cable)" ;;
+        esac
+      done
+    fi
+  fi
+
+  titulo "Pantalla"
+  cat > "$TMPD/pantalla.html" <<'FIN'
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Prueba de pantalla</title>
+<style>
+html,body{margin:0;height:100%;background:#000;cursor:none}
+#i{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
+   padding:2em;background:#222;color:#fff;font:22px/1.5 -apple-system,sans-serif;cursor:default}
+</style>
+<div id="i"><div><h1>Prueba de pantalla</h1>
+<p>Haz clic para empezar en pantalla completa.<br>
+Clic, espacio o → para el siguiente color; ← para regresar.<br>
+Busca puntos que no cambien de color, manchas, rayas y zonas más claras en las orillas.<br>
+Esc para salir.</p></div></div>
+<script>
+var c = ['#fff', '#000', '#f00', '#0f0', '#00f', '#808080'], k = -1, d = document, i = d.getElementById('i');
+function pon(x) {
+  k = Math.max(0, Math.min(x, c.length));
+  if (k == c.length) {
+    i.innerHTML = '<div><h1>Listo</h1><p>Sal con Esc y regresa a la Terminal (Cmd+Tab).</p></div>';
+    i.style.display = 'flex'; return;
+  }
+  i.style.display = 'none'; d.body.style.background = c[k];
+}
+function sig() {
+  if (k < 0) { var e = d.documentElement, f = e.requestFullscreen || e.webkitRequestFullscreen; if (f) f.call(e); }
+  pon(k + 1);
+}
+d.addEventListener('click', sig);
+d.addEventListener('keydown', function (e) {
+  if (e.key == ' ' || e.key == 'ArrowRight') { e.preventDefault(); sig(); }
+  else if (e.key == 'ArrowLeft' && k > 0) pon(k - 1);
+});
+</script>
+FIN
+  open "$TMPD/pantalla.html"
+  avisar "  Se abrió una página en el navegador. Haz clic para ponerla en pantalla completa y cambia
+  de color con clic o espacio: blanco, negro, rojo, verde, azul y gris.
+  Busca puntos que no cambien de color, manchas, rayas y zonas más claras en las orillas.
+  Si tiene muesca, la franja de arriba no entra en pantalla completa: revísala en la barra de menús."
+  preguntar "  Cuando termines, regresa aquí (Cmd+Tab) y presiona Enter."
+  preguntar "  ¿Viste algún defecto? (s/n)"
+  if si "$RESP"; then
+    preguntar "  ¿Qué viste y en qué color?"
+    mal "Pantalla: ${RESP:-tiene defectos a la vista}"
+  else
+    ok "Pantalla: sin defectos a la vista"
+  fi
+
+  titulo "Bocinas"
+  SALIDA=$(echo "$AUD" | awk -F'"' '$2=="_name" {n=$4} $2=="coreaudio_default_audio_output_device" && $4=="spaudio_yes" {print n; exit}')
+  [ -n "$SALIDA" ] && info "Suena por: $SALIDA. Si no son las bocinas de la Mac, desconecta los audífonos o cámbialo en Ajustes → Sonido."
+  VOL=$(osascript -e 'output volume of (get volume settings)' 2>/dev/null)
+  MUDO=$(osascript -e 'output muted of (get volume settings)' 2>/dev/null)
+  case "$VOL" in ''|*[!0-9]*) VOL=0 ;; esac
+  if [ "$MUDO" = "true" ] || [ "$VOL" -lt 40 ]; then
+    preguntar "  El volumen está en $VOL %$([ "$MUDO" = "true" ] && echo ' y silenciado'): súbelo con las teclas de volumen y presiona Enter."
+  fi
+  VOZ=""
+  for v in Paulina Mónica; do say -v '?' 2>/dev/null | grep -q "^$v " && { VOZ=$v; break; }; done
+  hablar() { { say ${VOZ:+-v "$VOZ"} -o "$1" "$2" 2>/dev/null && [ -s "$1" ]; } || cp /System/Library/Sounds/Submarine.aiff "$1"; }
+  hablar "$TMPD/izq.aiff" "Bocina izquierda"
+  hablar "$TMPD/der.aiff" "Bocina derecha"
+  hablar "$TMPD/dos.aiff" "Ahora suenan las dos bocinas juntas. Escucha que no haya zumbido, vibración ni distorsión."
+  # El reproductor de macOS (AVAudioPlayer) puede mandar el sonido a un solo lado; afplay no.
+  cat > "$TMPD/pan.js" <<'FIN'
+ObjC.import('AVFoundation');
+function run(argv) {
+  var p = $.AVAudioPlayer.alloc.initWithContentsOfURLError($.NSURL.fileURLWithPath(argv[0]), null);
+  if (!p || p.isNil()) return 'error';
+  p.pan = parseFloat(argv[1]);
+  p.play;
+  delay(p.duration + 0.3);
+  return 'ok';
+}
+FIN
+  tocar() { [ "$(osascript -l JavaScript "$TMPD/pan.js" "$1" "$2" 2>/dev/null)" = "ok" ] || afplay "$1"; }
+  probar_bocina() {   # $1 archivo, $2 lado (-1 izquierda, 1 derecha, 0 las dos), $3 pregunta, $4 si va bien, $5 si falla
+    while :; do
+      tocar "$1" "$2"
+      preguntar "  $3 (s/n, r para repetir)"
+      case "$RESP" in
+        r|R) ;;
+        *) if si "$RESP"; then ok "$4"; else mal "$5"; fi; return ;;
+      esac
+    done
+  }
+  probar_bocina "$TMPD/izq.aiff" -1 "¿Se oyó por la bocina IZQUIERDA?" "Bocina izquierda" "Bocina izquierda: no se oyó"
+  probar_bocina "$TMPD/der.aiff" 1 "¿Se oyó por la bocina DERECHA?" "Bocina derecha" "Bocina derecha: no se oyó"
+  probar_bocina "$TMPD/dos.aiff" 0 "¿Se oyeron limpias, sin zumbido, vibración ni distorsión?" \
+    "Bocinas sin zumbido ni distorsión" "Bocinas con zumbido, vibración o distorsión"
+fi
+
+# ---------------------------------------------------------------------------
 titulo "Resumen"
 if [ ${#ROJOS[@]} -eq 0 ] && [ ${#AMARILLOS[@]} -eq 0 ]; then
   echo "  ✅ Todo en orden en lo que se puede revisar desde la Terminal."
@@ -368,14 +555,18 @@ for w in "${AMARILLOS[@]}"; do echo "  ⚠️  $w"; done
 echo
 echo "Falta revisar a mano:"
 echo "  • Apple Diagnostics: apágala, mantén presionado el botón de encendido hasta ver las opciones y presiona Cmd+D."
-echo "  • Pantalla en blanco y en negro, teclado, trackpad, carga por MagSafe y por cada USB-C, HDMI, SD,"
-echo "    bocinas, micrófono, cámara, Touch ID, Wi-Fi y Bluetooth."
+if [ "$GUIADA" = "1" ]; then
+  echo "  • Teclado (escribe en Notas), trackpad, HDMI, SD, Touch ID, Wi-Fi y Bluetooth."
+else
+  echo "  • Pantalla en blanco y en negro, teclado, trackpad, carga por MagSafe y por cada USB-C, HDMI, SD,"
+  echo "    bocinas, Touch ID, Wi-Fi y Bluetooth (o corre el script con --guiada)."
+fi
+echo "  • Cámara y micrófono: graba un video corto en Photo Booth y reprodúcelo."
 echo "  • Que al encender no pida un PIN (Modo Perdido) y que desaparezca de «Encontrar» en el iPhone del vendedor."
 echo
 echo
 if [ -n "$SERIE" ] && [ $TTY_OK -eq 1 ]; then
-  printf "¿Abrir checkcoverage.apple.com con la serie %s ya copiada? (s/n) " "$SERIE"
-  read -r RESP </dev/tty
+  preguntar "¿Abrir checkcoverage.apple.com con la serie $SERIE ya copiada? (s/n)"
   case "$RESP" in
     s|S|si|Si|SI|sí|Sí|SÍ)
       printf "%s" "$SERIE" | pbcopy
