@@ -12,7 +12,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/hazur84/revisar-mac-usada/ma
 ```
 
 3. Escribe la contraseña de administrador de esa Mac. No se ven los caracteres al escribirla; es normal.
-4. Contesta si quieres las pruebas de CPU y disco (tardan unos 4 minutos) y la revisión guiada de carga, pantalla y bocinas (unos 3 minutos frente a la Mac).
+4. Contesta si quieres las pruebas de CPU y disco (tardan unos 4 minutos) y la revisión guiada de carga, pantalla, teclado y bocinas (unos 5 minutos frente a la Mac).
 5. Al final te ofrece abrir checkcoverage.apple.com con la serie ya copiada: pégala con `Cmd + V` y resuelve el captcha.
 
 El reporte queda en el Escritorio de esa Mac como `revision-mac-AAAAMMDD-HHMM.txt`.
@@ -56,6 +56,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/hazur84/revisar-mac-usada/ma
 - **Revisión guiada (opcional):**
   - **Carga por cada puerto:** te pide conectar el cargador en el MagSafe y en cada USB-C, y confirma que la Mac lo detecta en cada uno.
   - **Pantalla:** abre una página con colores sólidos a pantalla completa (blanco, negro, rojo, verde, azul y gris) para buscar píxeles muertos, manchas y fugas de luz.
+  - **Teclado:** abre una página con el dibujo del teclado; cada tecla se pone en verde al presionarla y al final dice cuáles faltan. Sirve con cualquier distribución (latinoamericano, español, EE. UU.) y trae un recuadro para escribir y ver que ninguna letra salga doble.
   - **Bocinas:** dice «bocina izquierda» solo por la izquierda, «bocina derecha» solo por la derecha y luego las dos juntas, para oír si alguna falla o distorsiona.
 
 Al final hace un resumen de todo lo que salió en ❌ o ⚠️.
@@ -63,7 +64,8 @@ Al final hace un resumen de todo lo que salió en ❌ o ⚠️.
 ## Qué no puede revisar
 
 - La cámara y el micrófono: graba un video corto en Photo Booth y reprodúcelo.
-- El teclado y el trackpad: escribe en Notas y prueba cada tecla.
+- El trackpad: haz clic, arrastra y prueba los gestos.
+- Touch ID: registra una huella en Ajustes → Touch ID y contraseña.
 - La GPU bajo carga. Para modelos de IA locales, prueba un modelo grande unos 10 minutos en LM Studio.
 - Apple Diagnostics: apaga la Mac, mantén presionado el botón de encendido hasta ver las opciones y presiona `Cmd + D`.
 - El desgaste del SSD: macOS no trae un comando que lo muestre.

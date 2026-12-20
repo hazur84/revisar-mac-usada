@@ -9,7 +9,7 @@
 #       bash revisar-mac-usada.sh --sin-sudo     (se salta las revisiones que piden contraseña)
 #       bash revisar-mac-usada.sh --pruebas      (corre las pruebas de CPU y disco sin preguntar)
 #       bash revisar-mac-usada.sh --sin-pruebas  (no las corre ni pregunta)
-#       bash revisar-mac-usada.sh --guiada       (hace la revisión guiada de carga, pantalla y bocinas sin preguntar)
+#       bash revisar-mac-usada.sh --guiada       (hace la revisión guiada de carga, pantalla, teclado y bocinas sin preguntar)
 #       bash revisar-mac-usada.sh --sin-guiada   (no la hace ni pregunta)
 #
 # Córrelo dos veces:
@@ -74,7 +74,7 @@ fi
 if [ -z "$GUIADA" ]; then
   GUIADA=0
   if [ $TTY_OK -eq 1 ]; then
-    preguntar "¿Hacer al final la revisión guiada de carga por cada puerto, pantalla y bocinas? Tienes que estar frente a la Mac, unos 3 minutos. (s/n)"
+    preguntar "¿Hacer al final la revisión guiada de carga por cada puerto, pantalla, teclado y bocinas? Tienes que estar frente a la Mac, unos 5 minutos. (s/n)"
     case "$RESP" in s|S|si|Si|SI|sí|Sí|SÍ) GUIADA=1 ;; esac
   fi
 fi
@@ -500,6 +500,158 @@ FIN
     ok "Pantalla: sin defectos a la vista"
   fi
 
+  titulo "Teclado"
+  # La página marca cada tecla por su posición física (event.code), así sirve con cualquier distribución.
+  case "$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null)" in
+    *.US|*.ABC|*.USExtended|*.USInternational-PC|*Dvorak*|*Colemak*) DIST=ansi ;;
+    *) DIST=iso ;;   # con tecla a la izquierda de la Z, como el latinoamericano y el español
+  esac
+  cat > "$TMPD/teclado.html" <<'FIN'
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Prueba de teclado</title>
+<style>
+body{margin:0;background:#1d1d1f;color:#f5f5f7;font:15px/1.4 -apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
+h1{margin:0;font-size:22px}
+p{margin:0;text-align:center;color:#bbb;max-width:780px}
+#estado{font-size:17px;font-weight:600}
+#estado.listo{color:#30d158}
+#faltan{color:#ff9f0a;max-width:780px;text-align:center;min-height:1.4em}
+#kb{display:flex;flex-direction:column;gap:6px;padding:12px;background:#000;border-radius:12px}
+.f{display:flex;gap:6px;align-items:flex-start}
+.k{width:48px;height:44px;border-radius:6px;background:#3a3a3c;color:#ddd;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none;box-sizing:border-box}
+.k.si{background:#30d158;color:#000}
+.k.ahora{outline:3px solid #fff}
+.k.nd{background:transparent;border:1px dashed #555;color:#777;font-size:10px}
+.fk{height:30px;font-size:12px}
+.ud{display:flex;flex-direction:column;gap:2px}.ud .k{height:21px}
+#ultima{font-family:ui-monospace,Menlo,monospace;color:#888}
+textarea{width:760px;height:60px;background:#2c2c2e;color:#fff;border:1px solid #444;border-radius:8px;font:16px -apple-system,sans-serif;padding:8px}
+button{font:inherit;background:#3a3a3c;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}
+</style>
+<h1>Prueba de teclado</h1>
+<p>Presiona cada tecla una vez: se pone en verde cuando la Mac la recibe. No combines ⌘ con otras teclas, porque puede cerrar esta página.<br>
+Teclas F: mantén <b>fn</b> y presiónalas; sin fn deben cambiar el brillo, el volumen y lo demás. La tecla fn se marca al usar fn + una tecla F.</p>
+<div id="estado"></div>
+<div id="kb"></div>
+<div id="faltan"></div>
+<div id="ultima">Última tecla: —</div>
+<textarea id="t" placeholder="Escribe aquí una frase para ver que ninguna letra salga doble ni se quede pegada"></textarea>
+<button id="cambiar"></button>
+<script>
+var iso = '__DIST__' != 'ansi';
+var NOMBRES = {Escape:'esc', Backspace:'⌫', Tab:'⇥', CapsLock:'⇪', Enter:'⏎', ShiftLeft:'⇧', ShiftRight:'⇧', Fn:'fn',
+  ControlLeft:'⌃', AltLeft:'⌥', AltRight:'⌥', MetaLeft:'⌘', MetaRight:'⌘', Space:'espacio',
+  ArrowLeft:'←', ArrowRight:'→', ArrowUp:'↑', ArrowDown:'↓', TouchID:'Touch ID'};
+var hechas = {}, etiquetas = {}, kb = document.getElementById('kb');
+// Filas con [código, ancho en px]; cada fila mide 780 px con los espacios.
+function filas() {
+  var i, F = [['Escape', 78]];
+  for (i = 1; i <= 12; i++) F.push(['F' + i, 48]);
+  F.push(['TouchID', 48]);
+  var r1 = [[iso ? 'IntlBackslash' : 'Backquote', 48]];   // en las Mac ISO la tecla junto al 1 llega como IntlBackslash
+  for (i = 1; i <= 10; i++) r1.push(['Digit' + (i % 10), 48]);
+  r1.push(['Minus', 48], ['Equal', 48], ['Backspace', 78]);
+  var r2 = [['Tab', 78]];
+  'QWERTYUIOP'.split('').forEach(function (c) { r2.push(['Key' + c, 48]); });
+  r2.push(['BracketLeft', 48], ['BracketRight', 48], iso ? ['Enter', 48] : ['Backslash', 48]);
+  var r3 = [['CapsLock', 92]];
+  'ASDFGHJKL'.split('').forEach(function (c) { r3.push(['Key' + c, 48]); });
+  r3.push(['Semicolon', 48], ['Quote', 48]);
+  if (iso) r3.push(['Backslash', 48], ['Enter', 34]); else r3.push(['Enter', 88]);
+  var r4 = [['ShiftLeft', iso ? 62 : 118]];
+  if (iso) r4.push(['Backquote', 48]);                     // y la de junto a la Z, como Backquote
+  'ZXCVBNM'.split('').forEach(function (c) { r4.push(['Key' + c, 48]); });
+  r4.push(['Comma', 48], ['Period', 48], ['Slash', 48], ['ShiftRight', iso ? 118 : 116]);
+  var r5 = [['Fn', 48], ['ControlLeft', 48], ['AltLeft', 48], ['MetaLeft', 62], ['Space', 266], ['MetaRight', 62],
+    ['AltRight', 48], ['ArrowLeft', 48], ['UD', 48], ['ArrowRight', 48]];
+  return [F, r1, r2, r3, r4, r5];
+}
+function etiqueta(code) {
+  if (etiquetas[code]) return etiquetas[code];
+  if (NOMBRES[code]) return NOMBRES[code];
+  if (/^Key/.test(code)) return code.slice(3);
+  if (/^Digit/.test(code)) return code.slice(5);
+  if (/^F\d+$/.test(code)) return code;
+  return '·';
+}
+function tecla(code, ancho, fk) {
+  var d = document.createElement('div');
+  d.className = 'k' + (fk ? ' fk' : '') + (code == 'TouchID' ? ' nd' : '') + (hechas[code] ? ' si' : '');
+  d.style.width = ancho + 'px'; d.dataset.code = code; d.textContent = etiqueta(code);
+  return d;
+}
+function dibujar() {
+  kb.innerHTML = '';
+  filas().forEach(function (fila, n) {
+    var f = document.createElement('div'); f.className = 'f';
+    fila.forEach(function (k) {
+      if (k[0] == 'UD') {
+        var ud = document.createElement('div'); ud.className = 'ud';
+        ud.appendChild(tecla('ArrowUp', 48)); ud.appendChild(tecla('ArrowDown', 48)); f.appendChild(ud);
+      } else f.appendChild(tecla(k[0], k[1], n == 0));
+    });
+    kb.appendChild(f);
+  });
+  contar();
+}
+function codigos() {
+  var s = {};
+  filas().forEach(function (f) { f.forEach(function (k) {
+    if (k[0] == 'UD') { s.ArrowUp = 1; s.ArrowDown = 1; } else if (k[0] != 'TouchID') s[k[0]] = 1;
+  }); });
+  return Object.keys(s);
+}
+function contar() {
+  var todas = codigos(), faltan = todas.filter(function (c) { return !hechas[c]; }), e = document.getElementById('estado');
+  e.textContent = (todas.length - faltan.length) + ' de ' + todas.length + ' teclas';
+  e.className = faltan.length ? '' : 'listo';
+  if (!faltan.length) e.textContent += ': todas responden. Regresa a la Terminal (⌘ + Tab).';
+  document.getElementById('faltan').textContent =
+    faltan.length && faltan.length <= 15 ? 'Faltan: ' + faltan.map(etiqueta).join('   ') : '';
+}
+function marcar(e, abajo) {
+  var code = e.code;
+  if (!code) return;
+  if (/^F([1-9]|1[0-2])$/.test(code)) hechas.Fn = true;
+  hechas[code] = true;
+  // Muestra el carácter real de la distribución de esta Mac (por ejemplo, la Ñ).
+  if (e.key && e.key.length == 1 && e.key != ' ' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey)
+    etiquetas[code] = e.key.toUpperCase();
+  if (e.key == 'Dead' && !etiquetas[code]) etiquetas[code] = '◌';
+  document.querySelectorAll('[data-code]').forEach(function (d) {
+    var c = d.dataset.code;
+    if (!hechas[c]) return;
+    d.classList.add('si'); d.textContent = etiqueta(c);
+    if (c == code) d.classList.toggle('ahora', abajo);
+  });
+  document.getElementById('ultima').textContent = 'Última tecla: ' + (e.key || '') + '  (' + code + ')';
+  contar();
+}
+document.addEventListener('keydown', function (e) {
+  if (e.target.id != 't' && !e.metaKey) e.preventDefault();
+  marcar(e, true);
+});
+document.addEventListener('keyup', function (e) { marcar(e, false); });   // el Bloq Mayús a veces solo avisa al soltarse
+var b = document.getElementById('cambiar');
+function textoBoton() {
+  b.textContent = iso ? 'Mi teclado no tiene tecla a la izquierda de la Z' : 'Mi teclado sí tiene tecla a la izquierda de la Z';
+}
+b.addEventListener('click', function () { iso = !iso; textoBoton(); dibujar(); b.blur(); });
+textoBoton(); dibujar();
+</script>
+FIN
+  sed -i '' "s/__DIST__/$DIST/" "$TMPD/teclado.html"
+  open "$TMPD/teclado.html"
+  avisar "  Se abrió la prueba de teclado en el navegador. Presiona cada tecla una vez hasta que todas se"
+  avisar "  pongan en verde; para las teclas F, mantén fn. Escribe también una frase en el recuadro de abajo."
+  preguntar "  Cuando termines, regresa aquí (Cmd+Tab) y presiona Enter."
+  preguntar "  ¿Se pusieron todas en verde, sin teclas pegadas ni letras dobles? (s/n)"
+  if si "$RESP"; then
+    ok "Teclado: todas las teclas responden"
+  else
+    preguntar "  ¿Qué teclas fallaron?"
+    mal "Teclado: ${RESP:-hay teclas que no responden}"
+  fi
+
   titulo "Bocinas"
   SALIDA=$(echo "$AUD" | awk -F'"' '$2=="_name" {n=$4} $2=="coreaudio_default_audio_output_device" && $4=="spaudio_yes" {print n; exit}')
   [ -n "$SALIDA" ] && info "Suena por: $SALIDA. Si no son las bocinas de la Mac, desconecta los audífonos o cámbialo en Ajustes → Sonido."
@@ -556,7 +708,7 @@ echo
 echo "Falta revisar a mano:"
 echo "  • Apple Diagnostics: apágala, mantén presionado el botón de encendido hasta ver las opciones y presiona Cmd+D."
 if [ "$GUIADA" = "1" ]; then
-  echo "  • Teclado (escribe en Notas), trackpad, HDMI, SD, Touch ID, Wi-Fi y Bluetooth."
+  echo "  • Trackpad (clic, arrastrar y gestos), HDMI, SD, Touch ID, Wi-Fi y Bluetooth."
 else
   echo "  • Pantalla en blanco y en negro, teclado, trackpad, carga por MagSafe y por cada USB-C, HDMI, SD,"
   echo "    bocinas, Touch ID, Wi-Fi y Bluetooth (o corre el script con --guiada)."
